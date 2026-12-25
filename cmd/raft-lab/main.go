@@ -34,8 +34,8 @@ func main() {
 		fmt.Println("raft-lab", version)
 		return
 	}
-	if *nodes < 1 || *nodes > 9 {
-		fmt.Fprintln(os.Stderr, "-nodes must be between 1 and 9")
+	if problem := checkFlags(*nodes, *ticks, *seeds, *drop, flag.Args()); problem != "" {
+		fmt.Fprintln(os.Stderr, problem)
 		os.Exit(2)
 	}
 
@@ -54,6 +54,7 @@ func main() {
 		runChaos(c, s, *ticks)
 		if *seeds == 1 {
 			report(c, *quiet)
+			exitOnViolation(c)
 		} else if len(c.Violations()) > 0 {
 			failed++
 			fmt.Printf("seed %d: %d violation(s): %s\n", s, len(c.Violations()), c.Violations()[0])
@@ -68,9 +69,26 @@ func main() {
 	}
 }
 
+// checkFlags returns what is wrong with the command line, or "".
+func checkFlags(nodes, ticks, seeds int, drop float64, args []string) string {
+	switch {
+	case len(args) > 0:
+		return fmt.Sprintf("unexpected argument %q; options start with -, see -help", args[0])
+	case nodes < 1 || nodes > 9:
+		return "-nodes must be between 1 and 9"
+	case ticks < 1:
+		return "-ticks must be at least 1"
+	case seeds < 1:
+		return "-seeds must be at least 1"
+	case !(drop >= 0 && drop <= 1): // also catches NaN
+		return "-drop must be between 0 and 1"
+	}
+	return ""
+}
+
 // demo walks through the interesting moments of Raft on a healthy cluster.
 func demo(c *sim.Cluster) {
-	step := func(title string) { fmt.Printf("\n\033[1m▶ %s\033[0m\n", title) }
+	step := func(title string) { fmt.Printf("\n%s\n", paint("1", "▶ "+title)) }
 	untilLeader := func() int {
 		for range 2000 {
 			c.Step()
@@ -192,18 +210,18 @@ func report(c *sim.Cluster, quiet bool) {
 		term = max(term, c.Node(id).Term())
 	}
 
-	fmt.Printf("\n\033[1mSummary after %d ticks\033[0m\n", c.Now)
+	fmt.Printf("\n%s\n", paint("1", fmt.Sprintf("Summary after %d ticks", c.Now)))
 	fmt.Printf("  leader:       node %d\n", c.Leader())
 	fmt.Printf("  term:         %d\n", term)
 	fmt.Printf("  committed:    %d entries (%d client commands)\n", len(c.Committed()), len(commands))
 	fmt.Printf("  state:        {%s}\n", strings.Join(kv, ", "))
 	if v := c.Violations(); len(v) > 0 {
-		fmt.Printf("  \033[31msafety:       %d violation(s)\033[0m\n", len(v))
+		fmt.Printf("  %s\n", paint("31", fmt.Sprintf("safety:       %d violation(s)", len(v))))
 		for _, s := range v {
 			fmt.Println("   -", s)
 		}
 	} else {
-		fmt.Printf("  \033[32msafety:       no violations\033[0m\n")
+		fmt.Printf("  %s\n", paint("32", "safety:       no violations"))
 	}
 }
 
@@ -218,15 +236,17 @@ func colour(e sim.Event) string {
 		"election": "33", "leader": "32;1", "commit": "36", "fault": "31",
 		"heal": "34", "client": "35", "violation": "41;37",
 	}[e.Kind]
-	if code == "" || os.Getenv("NO_COLOR") != "" {
+	if code == "" {
 		return e.Text
 	}
-	return "\033[" + code + "m" + e.Text + "\033[0m"
+	return paint(code, e.Text)
 }
 
-func dim(s string) string {
+func dim(s string) string { return paint("2", s) }
+
+func paint(code, s string) string {
 	if os.Getenv("NO_COLOR") != "" {
 		return s
 	}
-	return "\033[2m" + s + "\033[0m"
+	return "\033[" + code + "m" + s + "\033[0m"
 }
