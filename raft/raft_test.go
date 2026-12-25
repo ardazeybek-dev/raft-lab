@@ -207,3 +207,47 @@ func TestStaleAppendDoesNotTruncate(t *testing.T) {
 		t.Fatalf("stale message truncated the log: %+v", got)
 	}
 }
+
+// A heartbeat only vouches for the log up to the entry it was checked against.
+// What follows may be left over from a deposed leader, however high the new
+// leader's commit index is.
+func TestCommitStopsAtTheLastCheckedEntry(t *testing.T) {
+	n := New(DefaultConfig(1, []int{1, 2, 3}, 1))
+	n.Step(Message{Type: MsgApp, From: 2, To: 1, Term: 1, Entries: []Entry{{1, "a"}, {1, "b"}, {1, "c"}}})
+	n.Step(Message{Type: MsgApp, From: 3, To: 1, Term: 2, PrevLogIndex: 1, PrevLogTerm: 1, LeaderCommit: 3})
+
+	if got := n.CommitIndex(); got != 1 {
+		t.Fatalf("commitIndex = %d, want 1: entries 2 and 3 were never checked against this leader", got)
+	}
+}
+
+func TestVoteFromAnOlderTermDoesNotCount(t *testing.T) {
+	n := New(DefaultConfig(1, []int{1, 2, 3}, 1))
+	n.campaign() // term 1
+	n.campaign() // term 2, the votes of term 1 are still on their way
+	n.Step(Message{Type: MsgVoteResp, From: 2, To: 1, Term: 1, Granted: true})
+
+	if n.Role() == Leader {
+		t.Fatal("won term 2 with a vote cast in term 1")
+	}
+}
+
+func TestAppendResponseFromAnOlderTermDoesNotCount(t *testing.T) {
+	n := New(DefaultConfig(1, []int{1, 2, 3}, 1))
+	win := func(voter int) {
+		n.campaign()
+		n.Step(Message{Type: MsgVoteResp, From: voter, To: 1, Term: n.Term(), Granted: true})
+		if n.Role() != Leader {
+			t.Fatalf("node 1 should lead term %d", n.Term())
+		}
+	}
+	win(2)
+	n.Propose("x")
+	win(3) // leads again, two terms of log now
+
+	// Node 2 acknowledged "x" in term 1. It may have been overwritten since.
+	n.Step(Message{Type: MsgAppResp, From: 2, To: 1, Term: 1, Success: true, MatchIndex: 2})
+	if got := n.MatchIndex(2); got != 0 {
+		t.Fatalf("matchIndex = %d, want 0: the acknowledgement is from an earlier term", got)
+	}
+}

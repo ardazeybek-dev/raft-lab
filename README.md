@@ -120,6 +120,8 @@ go test ./...
 | `TestRestartedNodeCatchesUp` | a node that missed 20 writes is repaired by the leader after restart |
 | `TestFigure8` | replays Figure 8 of the Raft paper step by step (see below) |
 | `TestVoteRequiresUpToDateLog`, `TestOneVotePerTerm` | the two voting rules behind Election Safety |
+| `TestCommitStopsAtTheLastCheckedEntry` | a heartbeat can't commit entries a deposed leader left behind |
+| `TestVoteFromAnOlderTermDoesNotCount`, `TestAppendResponseFromAnOlderTermDoesNotCount` | late replies from an earlier term are ignored |
 | `TestConflictingSuffixIsTruncated`, `TestStaleAppendDoesNotTruncate` | log repair, and that a late duplicate message can't erase entries |
 | `TestChaos` | 200 seeds × 3,000 ticks of random crashes, restarts, partitions and 20% loss: no violations, and the cluster commits again once faults stop |
 
@@ -130,6 +132,11 @@ versions of the algorithm:
 |----------|-----------|
 | Grant votes without checking the candidate's log is up to date | `TestChaos` — different entries committed at the same index |
 | Commit old-term entries by counting replicas (the Figure 8 bug) | `TestFigure8` — random chaos alone did **not** catch this one |
+| Commit up to the leader's index without checking the entries in between | `TestCommitStopsAtTheLastCheckedEntry` — chaos missed it |
+| Count votes, or append responses, sent in an earlier term | `TestVoteFromAnOlderTermDoesNotCount`, `TestAppendResponseFromAnOlderTermDoesNotCount` — chaos missed both |
+
+Eight more were tried (two votes in one term, a quorum one short, no log consistency check, no no-op, and so
+on), and the tests catch every one.
 
 ### Figure 8, the subtle one
 
